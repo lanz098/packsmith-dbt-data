@@ -1,0 +1,60 @@
+version: 2
+
+models:
+  - name: dim_organization
+    description: >
+      Organizations — the tenant that owns variants and inventory. One row
+      per organization, current state.
+
+      Called "merchant" in older parts of the application; the source column
+      variants.organization_id is the same identifier as organization_id here.
+      Prefer the organization vocabulary in new work.
+
+      Join to the inventory level facts on organization_id, which is denormalised
+      onto them.
+
+      Includes deleted organizations, since their historical inventory still
+      references them. Filter on is_deleted for a live list.
+    columns:
+      - name: organization_id
+        description: Primary key. Denormalised onto the inventory level facts.
+        data_tests:
+          - not_null
+          - unique
+      - name: organization_name
+        description: Display name of the organization.
+      - name: url_slug
+        description: URL-safe identifier used in application routes.
+      - name: website
+        description: Organization's public website.
+      - name: shipper_name
+        description: Name used as the shipper on outbound consignments.
+      - name: plan
+        description: Subscription plan the organization is on.
+      - name: plan_price_minor_units
+        description: >
+          Plan price in minor units of plan_price_currency — cents for USD.
+          Divide by 100 for currency units.
+      - name: plan_price_currency
+        description: ISO 4217 currency code for plan_price_minor_units.
+      - name: credit_price_minor_units
+        description: >
+          The organization's price for one credit, in minor units of the
+          credit currency (cents for USD); fct_credit_transaction.currency
+          names it. Every organization has one, 100 unless staff set another
+          before its first purchase. The application refuses to change it
+          once the organization has any paid credit or any credit purchase,
+          so it is the price of every paid credit the organization has ever
+          had, and fct_credit_transaction values paid credits at it.
+        data_tests: [not_null]
+      - name: created_at
+        description: When the organization was created in the application.
+      - name: updated_at
+        description: When the organization was last modified.
+      - name: deleted_at
+        description: When the organization was soft-deleted. Null if not deleted.
+      - name: is_deleted
+        description: >
+          Soft-delete flag. Deleted organizations are retained because their
+          historical inventory still references them. Filter deliberately.
+        data_tests: [not_null]

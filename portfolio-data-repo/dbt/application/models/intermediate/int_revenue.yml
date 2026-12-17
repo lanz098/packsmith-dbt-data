@@ -1,0 +1,19 @@
+version: 2
+
+models:
+  - name: int_revenue
+    description: >
+      Billed revenue joined to organization, market and invoice, with draft,
+      void and deleted invoices excluded — see the model header for why that
+      happens here rather than at the mart.
+
+      This source does not restate, so no dedupe filter is needed.
+    columns:
+      - name: invoice_line_item_id
+        data_tests: [not_null]
+      - name: amount
+        data_tests: [not_null]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [orb_instance, invoice_line_item_id]

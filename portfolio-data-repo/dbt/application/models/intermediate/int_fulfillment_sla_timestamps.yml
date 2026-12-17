@@ -1,0 +1,44 @@
+version: 2
+
+models:
+  - name: int_fulfillment_sla_timestamps
+    description: >
+      SLA milestones pivoted to one row per fulfillment, one column per
+      milestone.
+
+      Every column is sparse before 2026, and three of them are empty.
+      ORDER_RECEIVED, ORDER_PROCESSED and LABEL_RECEIVED were first written
+      on 30 January 2026, so order_received_at, order_processed_at and
+      label_received_at are null on every fulfillment older than that — about
+      128k of them. carrier_entry_scanned_at and carrier_delivery_scanned_at
+      reach back to 2024 but thinly.
+
+      Nothing here should be used as the fulfillment date on its own. Volume
+      reporting coalesces label_received_at with the shipment's creation time
+      precisely because this table cannot carry 2025; see fct_shipping_label.
+
+      Where a fulfillment has several events of one type, the latest wins.
+    columns:
+      - name: fulfillment_id
+        description: Primary key. One row per fulfillment with any SLA event.
+        data_tests:
+          - not_null
+          - unique
+      - name: order_received_at
+        description: >
+          When the order was received into the warehouse. Null before
+          30 January 2026.
+      - name: order_processed_at
+        description: >
+          When the order finished processing. Null before 30 January 2026.
+      - name: label_received_at
+        description: >
+          When the carrier label came back — the closest thing to a
+          fulfillment timestamp. Null before 30 January 2026, which is why
+          reporting falls back to the shipment's creation time.
+      - name: carrier_entry_scanned_at
+        description: >
+          First carrier scan. Reaches back to 2024 but is sparse; the
+          application's zero-date unset marker has been nulled.
+      - name: carrier_delivery_scanned_at
+        description: Delivery scan. Reaches back to 2024 but is sparse.

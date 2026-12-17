@@ -1,0 +1,56 @@
+name: orb-invoice-sync image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ingestion/orb-invoice-sync/**"
+      - ".github/workflows/orb-invoice-sync-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGION: us-west1
+  JOB: orb-invoice-sync
+  IMAGE: us-docker.pkg.dev/acme-fulfillment/images/orb-invoice-sync
+
+jobs:
+  image:
+    name: build & deploy
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ingestion/orb-invoice-sync
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.ORB_SYNC_DEPLOY_KEY }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Configure docker for Artifact Registry
+        run: gcloud auth configure-docker us-docker.pkg.dev --quiet
+
+      - name: Build and push
+        run: |
+          docker build \
+            -t "$IMAGE:$GITHUB_SHA" \
+            -t "$IMAGE:main" \
+            .
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:main"
+
+      - name: Point the Cloud Run job at this image
+        run: |
+          if gcloud run jobs describe "$JOB" --region "$REGION" >/dev/null 2>&1; then
+            gcloud run jobs update "$JOB" --region "$REGION" --image "$IMAGE:$GITHUB_SHA"
+            echo "Job $JOB now runs $IMAGE:$GITHUB_SHA"
+          else
+            echo "Job $JOB does not exist yet; image pushed but not deployed." >&2
+          fi

@@ -1,0 +1,134 @@
+version: 2
+
+models:
+  - name: fct_fulfillment
+    description: >
+      One row per fulfilled order — what shipped, when, for whom, and from
+      where. The grain the business counts in, so order volume is count(*).
+
+      Covers orders that shipped. An order with no shipping label has not
+      been fulfilled and does not appear, so this is fulfilled volume rather
+      than a register of every order accepted.
+
+      Rolled up from fct_shipping_label, which stays at parcel grain. The
+      rollup lives here rather than in the reporting model because deciding
+      what an order's weight bucket is when it shipped in three boxes is a
+      contract question, not a display one — anything needing order grain
+      should build on this and get the same answer.
+
+      It costs very little: only a small fraction of fulfillments ship in more
+      than one parcel. For those, weight and quantity are summed across the
+      parcels and the categorical attributes come from the earliest. Market,
+      organization and order type never disagree across a fulfillment's
+      parcels; shipping method and carrier differ on a handful, the only
+      places the choice of representative parcel is observable.
+      parcel_count keeps multi-parcel orders addressable, and sums across
+      this table to the full label count in fct_shipping_label.
+
+      **fulfilled_at has a seam at 30 January 2026.** Under it,
+      fct_shipping_label falls back from the LABEL_RECEIVED SLA event to the
+      shipment's creation time, because the event log holds nothing before
+      that date. Both inputs are carried here as first_label_received_at and
+      first_shipment_created_at so the seam stays inspectable at this grain.
+
+      Nothing here is gated on billing, so this counts orders that shipped
+      without being billed — which the Dataform lineage it replaces could not
+      see. No money is carried; a revenue measure belongs in its own model,
+      and would attach to fct_shipping_label rather than here, since billing
+      costs key on the shipment.
+    columns:
+      - name: fulfillment_id
+        description: Primary key. Order volume is count(*), not a count distinct.
+        data_tests:
+          - not_null
+          - unique
+      - name: order_name
+        description: >
+          Merchant-facing order name such as '#1234'. For display. Unique
+          within a merchant only, so it is not a substitute for this table's
+          key.
+      - name: organization_id
+        description: >
+          The merchant, from the fulfillment, which is authoritative for it.
+          Joins to dim_organization.organization_id. The primary tenant
+          boundary.
+        data_tests: [not_null]
+      - name: market_id
+        description: >
+          The market fulfilled in, from the fulfillment, which is
+          authoritative for it. Joins to dim_market.market_id.
+      - name: market_code
+        description: "'AU' or 'US', denormalised from dim_market. Group on this."
+      - name: market_name
+        description: >
+          'Australia' or 'United States'. Also the value weight_bucket is
+          derived from, so it is a key as much as a label.
+      - name: fulfilled_at
+        description: >
+          When the order was fulfilled — the earliest of its parcels, so a
+          multi-parcel order dates from the first box out the door. 21
+          fulfillments have parcels on more than one date. See the seam in
+          the model description.
+        data_tests: [not_null]
+      - name: first_label_received_at
+        description: >
+          Earliest LABEL_RECEIVED SLA event across the order's parcels. Null
+          on everything fulfilled before 30 January 2026, which is why
+          fulfilled_at falls back.
+      - name: first_shipment_created_at
+        description: >
+          Earliest shipment creation time across the order's parcels. The
+          fallback half of fulfilled_at.
+        data_tests: [not_null]
+      - name: order_requested_at
+        description: When the merchant submitted the order.
+      - name: fulfillment_type
+        description: >
+          Raw type, with wholesale still distinct from bulk. Use where the
+          fold matters.
+      - name: order_type
+        description: >
+          'standard' or 'bulk', with wholesale folded into bulk. Null only on
+          orders fulfilled before February 2024, when the source began
+          setting it.
+      - name: shipping_method
+        description: >
+          Carrier service for domestic orders; a synthesised lane label for
+          international ones. From the representative parcel on the 25 orders
+          whose parcels used different methods.
+      - name: shipping_type
+        description: "'domestic' or 'international'."
+      - name: carrier_name
+        description: >
+          The carrier that took the order. From the representative parcel on
+          the few orders split across carriers.
+      - name: parcel_count
+        description: >
+          Shipping labels behind this order. 1 on all but a small minority of
+          rows. Sum it for parcel volume as against order volume.
+        data_tests: [not_null]
+      - name: chargeable_weight_grams
+        description: >
+          Total weight the carriers billed on, summed across the order's
+          parcels. A weight, not a price.
+      - name: weight_bucket
+        description: >
+          Weight band, derived from the order's total chargeable weight and
+          its market. Bands differ by market: metric for Australia, imperial
+          for the United States. A multi-parcel order buckets by what it
+          weighed altogether, not by its largest box. Null when the weight is
+          unknown.
+      - name: quantity
+        description: >
+          Units in the order, summed across its parcels. Null where no line
+          items were recorded.
+      - name: origin_site_id
+        description: >
+          The warehouse it shipped from. Joins to dim_site.site_id, whose
+          is_merchant_operated marks brands running their own warehouse. From
+          the representative parcel; no fulfillment's parcels ship from sites
+          with different operators.
+      - name: destination_country
+        description: >
+          Delivery country as a full name, not an ISO code, and not
+          case-normalised — 'Australia' and 'AUSTRALIA' both occur.

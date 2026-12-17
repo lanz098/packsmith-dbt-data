@@ -1,0 +1,57 @@
+name: dbt image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "dbt/application/**"
+      - ".github/workflows/dbt-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGION: us-west1
+  JOB: dbt-build
+  IMAGE: us-docker.pkg.dev/acme-fulfillment/images/dbt
+
+jobs:
+  image:
+    name: build & deploy
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dbt/application
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.GCP_DEPLOY_KEY }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Configure docker for Artifact Registry
+        run: gcloud auth configure-docker us-docker.pkg.dev --quiet
+
+      - name: Build and push
+        run: |
+          docker build \
+            --build-arg DBT_VERSION=2.0.0-preview.218 \
+            -t "$IMAGE:$GITHUB_SHA" \
+            -t "$IMAGE:main" \
+            .
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:main"
+
+      - name: Point the Cloud Run job at this image
+        run: |
+          if gcloud run jobs describe "$JOB" --region "$REGION" >/dev/null 2>&1; then
+            gcloud run jobs update "$JOB" --region "$REGION" --image "$IMAGE:$GITHUB_SHA"
+            echo "Job $JOB now runs $IMAGE:$GITHUB_SHA"
+          else
+            echo "::warning title=Cloud Run job not found::$JOB does not exist in $REGION yet."
+          fi

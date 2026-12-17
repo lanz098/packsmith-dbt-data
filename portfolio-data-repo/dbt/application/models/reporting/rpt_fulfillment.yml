@@ -1,0 +1,132 @@
+version: 2
+
+models:
+  - name: rpt_fulfillment
+    description: >
+      Fulfilled orders with display names attached, to back the Volume by
+
+      Also carries per-order economics — revenue, carrier cost and margin —
+      joined from fct_fulfillment_margin. Left joined, so an order with no
+      revenue attributed is still here with nulls rather than being dropped:
+      volume and revenue have different coverage and a chart should be able
+      to show both.
+      Brand reporting. One row per fulfillment, so volume is count(*).
+
+      A thin denormalisation of fct_fulfillment plus the merchant's name.
+      Everything that decides what a row means — the parcel rollup, the
+      representative-parcel rule, the weight banding — lives in the mart, so
+      this model adds a label and nothing else. If something here needs to
+      change semantically, it belongs upstream.
+
+      Lives in the reporting dataset, not marts: shaped for a BI tool to
+      read. Do not build models on top of it — its columns follow the
+      report's needs and may change with them. Build on fct_fulfillment for
+      order grain, or fct_shipping_label for parcel detail.
+
+      **fulfilled_date has a seam at 30 January 2026** inherited from the
+      fact: before it the date is when the shipment record was created, after
+      it when the carrier label came back. A period straddling the seam
+      compares two slightly different measurements.
+
+      Counts every order that shipped. The Dataform lineage this replaces was
+      built outward from billing rows and so could not show an order that
+      shipped without being billed, which is why this reports slightly higher
+      volume in a normal month and materially higher in one where billing
+      lagged. The difference is real volume, not double counting.
+
+      No money. This is a volume model and carries no cost, revenue or
+      currency.
+    columns:
+      - name: revenue_usd
+        description: >
+          What this order earned, in USD. Null where no revenue is attributed
+          to it — not zero, so a revenue chart ignores the order while an
+          order count still includes it.
+
+          Billed plus unissued: work invoiced outside Orb that Orb never
+          marked as issued. Subtract revenue_unissued_usd for billed only.
+      - name: revenue
+        description: The same figure in the order's native currency.
+      - name: revenue_currency
+        description: >
+          Currency of `revenue`. Null where an order was billed in more than
+          one, in which case only the USD figures are meaningful.
+      - name: revenue_unissued_usd
+        description: How much of revenue_usd sits on an Orb invoice never issued.
+      - name: carrier_cost_usd
+        description: >
+          What the carriers charged to ship this order, in USD. Null where the
+          order has revenue but no labels — billed before it shipped, or never
+          shipped.
+      - name: carrier_cost
+        description: The same figure in the market's currency.
+      - name: margin_usd
+        description: >
+          revenue_usd minus carrier_cost_usd. Null where either side is
+          unknown, which is the honest answer: an unknown cost does not make
+          the margin equal to the revenue.
+      - name: margin_rate
+        description: margin_usd as a fraction of revenue_usd.
+      - name: charge_count
+        description: Separate Orb charges making up this order's revenue.
+      - name: label_count
+        description: Parcels shipped for this order.
+      - name: fulfillment_id
+        description: >
+          Primary key. Volume is count(*) — do not count this distinct, and
+          do not count order_name.
+        data_tests:
+          - not_null
+          - unique
+      - name: order_name
+        description: >
+          Merchant-facing order name. For display. Unique within a merchant
+          only.
+      - name: organization_id
+        description: The merchant. The primary tenant boundary.
+        data_tests: [not_null]
+      - name: organization_name
+        description: >
+          Display name of the merchant, from dim_organization. The brand the
+          report groups by.
+      - name: market_code
+        description: "'AU' or 'US'. Group and filter on this."
+      - name: market_name
+        description: "'Australia' or 'United States'. The label the report displays."
+      - name: fulfilled_at
+        description: When the order was fulfilled. See the seam noted above.
+        data_tests: [not_null]
+      - name: fulfilled_date
+        description: >
+          Date of fulfilled_at, UTC. The report's date axis. UTC days will
+          not align with a warehouse's local end of day.
+        data_tests: [not_null]
+      - name: order_type
+        description: "'standard' or 'bulk', with wholesale folded into bulk."
+      - name: fulfillment_type
+        description: The raw type, with wholesale still distinct from bulk.
+      - name: shipping_method
+        description: >
+          Carrier service for domestic orders; a synthesised lane label for
+          international ones.
+      - name: shipping_type
+        description: "'domestic' or 'international'."
+      - name: carrier_name
+        description: The carrier that took the order.
+      - name: parcel_count
+        description: >
+          Shipping labels behind this order. 1 on all but a small minority
+          of rows. Sum it for parcel volume as against order volume.
+        data_tests: [not_null]
+      - name: chargeable_weight_grams
+        description: >
+          Total weight the carriers billed on, across the order's parcels. A
+          weight, not a price.
+      - name: weight_bucket
+        description: >
+          Weight band, metric for Australia and imperial for the United
+          States, from the order's total weight. Null when unknown.
+      - name: quantity
+        description: Units in the order. Null where no line items were recorded.
+      - name: destination_country
+        description: Delivery country as a full name, not an ISO code.

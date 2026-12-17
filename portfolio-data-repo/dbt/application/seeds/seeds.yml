@@ -1,0 +1,276 @@
+version: 2
+
+seeds:
+  - name: fx_rates
+    description: >
+      Currency conversion rates, effective-dated.
+
+      A fixed budget rate today, not a market rate — the AUD→USD row carries
+      the 0.65 that was hardcoded in Dataform's includes/orb.js. It lives here
+      so the rate is explicit, owned and auditable rather than buried in a
+      macro.
+
+      Change the rate by ADDING a row with a new valid_from and closing the old
+      one's valid_to, never by editing in place. Editing restates history:
+      last quarter's revenue would move on the next run. Adding a row leaves it
+      reproducible.
+
+      Identity rows (USD→USD, AUD→AUD) exist so every currency resolves on a
+      plain join, with no coalesce or outer join in the models.
+
+      Upgrading to market rates is additive: add rate_type='market' rows with
+      daily validity and point the models at that rate_type.
+    config:
+      column_types:
+        rate: numeric
+        valid_from: date
+        valid_to: date
+    columns:
+      - name: currency_from
+        description: ISO code of the amount being converted.
+        data_tests: [not_null]
+      - name: currency_to
+        description: ISO code to convert into.
+        data_tests: [not_null]
+      - name: rate
+        description: Multiply an amount in currency_from by this to get currency_to.
+        data_tests: [not_null]
+      - name: rate_type
+        description: >
+          'budget' for a finance-set fixed rate, 'identity' for same-currency
+          rows, 'market' for a dated market rate if that is adopted later.
+        data_tests: [not_null]
+      - name: valid_from
+        description: First day this rate applies, inclusive.
+        data_tests: [not_null]
+      - name: valid_to
+        description: Last day this rate applies, inclusive. Null means still in force.
+      - name: source
+        description: Where the rate came from and who owns it.
+
+  - name: credit_prices
+    description: >
+      The currency credits sell in, effective-dated. fct_credit_transaction
+      takes each row's currency from the row in force on the day it was
+      written, and a refund's from the day of the charge it reverses.
+      credit_price_minor_units here is not used to value credits: each
+      organization has its own price, dim_organization.credit_price_minor_units.
+
+      Change the currency by ADDING a row with a new valid_from and closing
+      the old one's valid_to, never by editing in place: editing restates
+      revenue for every month already closed.
+      assert_credit_price_periods_are_contiguous fails if periods overlap or
+      leave a gap, and assert_credit_purchases_at_configured_price warns when
+      a paid purchase was sold in another currency.
+    config:
+      column_types:
+        credit_price_minor_units: int64
+        valid_from: date
+        valid_to: date
+    columns:
+      - name: currency
+        description: ISO 4217 code of the currency the price is in.
+        data_tests: [not_null]
+      - name: credit_price_minor_units
+        description: >
+          The default price of one credit, in minor units of currency (cents
+          for USD). Not used to value credits; the organization's own price
+          is.
+        data_tests: [not_null]
+      - name: valid_from
+        description: First day this price applies, inclusive.
+        data_tests:
+          - not_null
+          - unique
+      - name: valid_to
+        description: Last day this price applies, inclusive. Null means still in force.
+      - name: source
+        description: Why the price was set and who set it.
+
+  - name: time_capture_events
+    description: >
+      The DC app events that time capture reads, and what each one means to
+      it. An event not listed here is ignored by the time capture models, so
+      adding a flow's events is adding its rows here.
+      assert_dc_app_events_are_in_time_capture_events fails when the DC app
+      sends a name that isn't listed.
+
+      Work events are the actions a timing is measured between: each one
+      ends an interval and starts the next. That includes events that aren't
+      progress on the work, such as shipping_label_purchase_failed, which
+      splits a long label stretch into the time to the failure and the time
+      after it. Lifecycle events say when the app was in the background,
+      crashed or offline, belong to no process, and never split an interval.
+
+      The pack flow ('fulfillment'), returns ('return'), receiving
+      ('receiving') and putaway ('putaway') send work events. Another flow joins by adding its events
+      with its own process and work_subject_type, the subject id extraction
+      in int_user_events__dc_app, its steps in time_capture_phases, its
+      process in time_capture_processes, and its subjects in
+      int_work_subjects.
+    config:
+      column_types:
+        event_name: string
+        event_category: string
+        process: string
+        work_subject_type: string
+        session_start: string
+        session_end: string
+        sets_phase: string
+        ends_setup: bool
+    columns:
+      - name: event_name
+        description: The user_events name. Primary key.
+        data_tests:
+          - not_null
+          - unique
+      - name: event_category
+        description: "'work' or 'lifecycle'."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [work, lifecycle]
+      - name: process
+        description: >
+          The process a work event belongs to: 'fulfillment', 'return',
+          'receiving' or 'putaway'. Null on lifecycle events.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('time_capture_processes')
+                field: process
+      - name: work_subject_type
+        description: >
+          What one unit of the process's work is, and so what its timings
+          are grouped by: 'fulfillment_job' for fulfillment, 'return' for
+          returns, 'receipt' for receiving (the shipping notice, or the app's
+          draft id on a receipt without one), 'putaway' for putaway (one move
+          of one item out of a staging bin, by the app's putaway id). Null on
+          lifecycle events.
+      - name: session_start
+        description: >
+          'started' or 'resumed' on the events that open a work session, null
+          on the rest. A claim or restart of a job, the lookup of a return,
+          opening a receipt, or selecting a staging bin for a putaway is
+          'started'. Putaway has no 'resumed': backing out abandons it. No interval ends at one. A session
+          opened by a 'resumed' event without a trigger in its payload has the
+          start_trigger 'resumed'.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [started, resumed]
+      - name: session_end
+        description: >
+          'completed' or 'abandoned' on the end events, null on the rest. A
+          pause the server refused is followed by more work in the same work
+          session.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [completed, abandoned]
+      - name: sets_phase
+        description: >
+          The phase a session is in from this event on: 'pack' on
+          fulfillment_job_picked (Ship), 'grade' on
+          return_line_items_confirmed (Continue), 'count' on a receipt line
+          opening, 'review' on receipt_counted, and 'place' on
+          putaway_quantity_confirmed. The interval starting at
+          the event takes it unless the next event's screen has a phase of
+          its own, so a tail after it is in this phase, and later intervals
+          with no mapped screen keep it. A session start sets the phase of
+          its own step, or its process's start_phase, instead.
+      - name: ends_setup
+        description: >
+          True on the event whose first occurrence after a session start or
+          resume ends setup: fulfillment_job_line_item_picked,
+          return_identified (the match) on returns, receipt_line_opened
+          or receipt_product_selected on receiving, and
+          putaway_item_selected (finding the item in the staging bin) on
+          putaway. Every interval
+          up to and including the one ending there is setup, unless a step
+          outside the process's start_phase comes before it.
+        data_tests: [not_null]
+
+  - name: time_capture_processes
+    description: >
+      One row per process that time capture measures, with what
+      int_work_intervals and fct_work_subject_timing need to know about the
+      process as a whole.
+    config:
+      column_types:
+        process: string
+        start_phase: string
+        capture_start_event: string
+    columns:
+      - name: process
+        description: The process, as in time_capture_events. Primary key.
+        data_tests:
+          - not_null
+          - unique
+      - name: start_phase
+        description: >
+          The phase a session starts in, and the phase of its setup and of
+          any interval nothing else gives a phase: 'pick' on fulfillment,
+          'lookup' on returns, 'prepare' on receiving, 'take' on putaway.
+        data_tests: [not_null]
+      - name: capture_start_event
+        description: >
+          The event whose first arrival at a site, by the site's local day,
+          marks when the process's capture began there; null for any of the
+          process's events. fct_work_subject_timing lists the subjects
+          completed at that site from that day on with no events, so
+          coverage can be measured. 'return_lookup_started' on returns,
+          'putaway_started' on putaway, null on fulfillment and receiving.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('time_capture_events')
+                field: event_name
+
+  - name: time_capture_phases
+    description: >
+      The phase (stage) of its process each app screen belongs to: one row per
+      process and step (the step on a DC app event's payload).
+      int_work_intervals gives each interval the phase of the screen its
+      ending event happened on, so a flow defines its own phases by adding
+      its steps here, without changing any model.
+
+      Fulfillment has two phases: 'pick' on review-notes and pick, and
+      'pack' on every other pack-flow screen (the PackStep enum in the DC
+      app). Its pick_duration_s and pack_duration_s are sums by these.
+      Returns has five: 'lookup' (scan, manual-entry, confirmation),
+      'verify' (swipe-items), 'grade' (condition, serial, photo), 'label'
+      and 'bin' (bin, complete).
+      Receiving has three: 'prepare' on Receipt details, 'count' on Receive
+      items, Add product, Item condition and Confirm quantity, and 'review'
+      on Review receipt.
+      Putaway has two: 'take' on the staging bin, item and quantity screens,
+      and 'place' on the destination screen, which covers the walk to the
+      destination bin and the confirmation there.
+      assert_time_capture_steps_have_a_phase warns when the app sends a step
+      that isn't listed; until it is, that interval's phase falls back to
+      the step it started on, then to the session's last marker.
+    config:
+      column_types:
+        process: string
+        step: string
+        phase: string
+    columns:
+      - name: process
+        description: The process the step belongs to, as in time_capture_events.
+        data_tests: [not_null]
+      - name: step
+        description: The app screen, as sent in the event payload's step.
+        data_tests: [not_null]
+      - name: phase
+        description: >
+          The phase of the process the screen is part of: 'pick' or 'pack'
+          on fulfillment; 'lookup', 'verify', 'grade', 'label' or 'bin' on
+          returns; 'prepare', 'count' or 'review' on receiving; 'take' or
+          'place' on putaway. Each process names its own.
+        data_tests: [not_null]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [process, step]

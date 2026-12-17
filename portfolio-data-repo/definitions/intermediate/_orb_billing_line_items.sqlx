@@ -1,0 +1,47 @@
+config {
+  type: "table",
+  tags: ["orb", "silver"],
+  description: "One row per billed invoice line item per region. Voided line items and draft invoices excluded. Carries sub_line_items JSON for downstream explosion.",
+  assertions: {
+    uniqueKey: ["orb_region", "invoice_line_item_id"],
+    nonNull: ["orb_region", "invoice_line_item_id", "invoice_id", "currency", "amount_converted"],
+    rowConditions: [
+      "orb_region IN ('US','AU')",
+      "currency IN ('USD','AUD')",
+      "invoice_status != 'draft'"
+    ]
+  }
+}
+
+SELECT
+  r.orb_region,
+  r.invoice_line_item_id,
+  r.invoice_id,
+  inv.invoice_number,
+  inv.invoice_status,
+  inv.invoice_date,
+  inv.customer_id,
+  inv.subscription_id,
+  inv.currency,
+
+  r.item_id,
+  r.price_id,
+  r.plan_id,
+
+  -- Native amounts
+  r.quantity,
+  r.amount,
+  r.tax_amount,
+
+  -- USD-converted
+  ${orb.toUsd("r.amount", "inv.currency")}      AS amount_converted,
+  ${orb.toUsd("r.tax_amount", "inv.currency")}  AS tax_amount_converted,
+
+  r.sub_line_items
+
+FROM ${ref("_orb_billing_unioned")} AS r
+INNER JOIN ${ref("_orb_invoices_cleaned")} AS inv
+  ON  inv.orb_region = r.orb_region
+  AND inv.invoice_id = r.invoice_id
+WHERE r.voided_at IS NULL
+  AND NOT inv.is_draft

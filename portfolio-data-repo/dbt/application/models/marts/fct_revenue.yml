@@ -1,0 +1,78 @@
+version: 2
+
+models:
+  - name: fct_revenue
+    description: >
+      Billed revenue — what was invoiced, and when. One row per invoice line
+      item. Group by invoice_day.
+
+      Use this for invoicing and cash questions.
+
+      Carries billed revenue and unissued revenue — work whose Orb invoice was
+      never issued because it was billed outside Orb. revenue_state says
+      which, and summing without filtering counts both. Void and accruing
+      invoices are excluded: neither is revenue, and both are visible in
+      int_revenue if you need to audit them.
+
+      amount is the line item's own figure and is authoritative. It already
+      includes weight bands, labour and fees — there is no lower level worth
+      summing here. Orb's sub-line-item breakdown is modelled separately, in
+      int_revenue_charges, purely to attribute a charge to the fulfillment it
+      belongs to; it does not reliably sum back to its parent, so it is not a
+      substitute for this grain.
+
+      amount_usd is converted at the rate in force on invoice_day — the day the
+      amount was billed — from the fx_rates seed. Today that is a fixed budget
+      rate of 0.65 AUD→USD, not a market rate: fx_rate and fx_rate_type are
+      carried so any figure can be traced to the rate that produced it.
+
+      Draft, void and deleted invoices are already excluded.
+    columns:
+      - name: organization_id
+        description: The billed organization. Joins to dim_organization.
+        data_tests: [not_null]
+      - name: market_id
+        description: >
+          The market billed in. Joins to dim_market. Derived from the customer,
+          not the Orb instance — one organization can be billed in both markets,
+          and those are separate rows.
+        data_tests: [not_null]
+      - name: revenue_state
+        description: >
+          billed or unissued. Filter to 'billed' for revenue Orb has actually
+          invoiced; leave both for everything earned.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['billed', 'unissued']
+      - name: invoice_day
+        description: Date of the invoice.
+        data_tests: [not_null]
+      - name: charge_type
+        description: >
+          What the charge is for, from Orb's item catalogue — "Expedited
+          Fulfillments", "Fuel Surcharges". A trailing market suffix is
+          stripped, so "Bulk Fulfillment (AU)" and "Bulk Fulfillment (US)" are
+          one charge_type and market_id carries the difference.
+        data_tests: [not_null]
+      - name: amount
+        description: Billed amount in native currency, excluding tax.
+        data_tests: [not_null]
+      - name: tax_amount
+        description: Tax on the line item, native currency.
+      - name: amount_usd
+        description: amount converted to USD at the rate in force on invoice_day.
+        data_tests: [not_null]
+      - name: fx_rate
+        description: The rate applied, from the fx_rates seed.
+        data_tests: [not_null]
+      - name: fx_rate_type
+        description: >
+          Which kind of rate it was — budget for the fixed internal rate,
+          identity for USD→USD.
+        data_tests: [not_null]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [invoice_line_item_id]

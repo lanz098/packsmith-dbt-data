@@ -1,0 +1,78 @@
+version: 2
+
+models:
+  - name: rpt_inventory_dashboard
+    description: >
+      Current variant stock per site, denormalised with display names, to back
+      the Data Studio inventory dashboard. One row per (site_id, variant_id).
+
+      Lives in the reporting dataset, not marts: shaped for reading by a BI
+      tool rather than as part of the data contract. Do not build models on
+      top of it — its columns follow the dashboard's needs and may change with
+      them. Build on fct_variant_inventory_level_current instead.
+
+      Site-level rather than location-level: quantities are summed across the
+      locations within each site. That is safe because locations never
+      overlap, so no unit is counted twice. For location detail use
+      fct_variant_inventory_level_current, which this is built from; for
+      history use fct_variant_inventory_level_daily.
+
+      Names are carried alongside their ids on purpose. The dashboard reads
+      the names, and the ids stay so filters and blends have stable keys and
+      so a consumer can join back to the dimensions.
+
+      Rows are kept where a variant has no stock at a site — both quantities
+      read 0 rather than the row being absent — so a dashboard can show a
+      known-empty site rather than a gap. Filter on
+      quantity_available + quantity_unavailable > 0 for stocked rows only.
+
+      product_name comes from dim_product and is a real grouping, not a
+      variant alias: roughly 210k variants across 28.5k products. Grouping by
+      product_name is therefore not the same as grouping by variant_name or
+      sku, and a product's stock is the sum over its variants.
+    columns:
+      - name: organization_id
+        description: Owning organization. The primary tenant boundary.
+        data_tests: [not_null]
+      - name: organization_name
+        description: Display name of the organization, from dim_organization.
+        data_tests: [not_null]
+      - name: variant_id
+        description: The product variant. Joins to dim_variant.variant_id.
+        data_tests: [not_null]
+      - name: product_id
+        description: The product this variant belongs to, from dim_variant.
+        data_tests: [not_null]
+      - name: product_name
+        description: >
+          Display name of the product, from dim_product. A product has many
+          variants, so this repeats across the variant rows beneath it.
+        data_tests: [not_null]
+      - name: sku
+        description: >
+          Organization-facing stock keeping unit. Unique within an
+          organization, not globally — never group on sku alone.
+        data_tests: [not_null]
+      - name: variant_name
+        description: Display name of the variant, from dim_variant.
+      - name: site_id
+        description: The warehouse holding the stock. Joins to dim_site.site_id.
+        data_tests: [not_null]
+      - name: site_name
+        description: Display name of the site, from dim_site.
+        data_tests: [not_null]
+      - name: quantity_available
+        description: >
+          Units on hand and sellable at this site, summed across its
+          locations. 0 when there is none.
+        data_tests: [not_null]
+      - name: quantity_unavailable
+        description: >
+          Units on hand but not sellable at this site — damaged, being
+          reworked, held for a cycle count — summed across its locations.
+          0 when there is none.
+        data_tests: [not_null]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [site_id, variant_id]
