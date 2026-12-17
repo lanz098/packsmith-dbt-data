@@ -1,0 +1,47 @@
+config {
+  type: "table",
+  tags: ["orb", "gold"],
+  schema: "reports",
+  description: "GOLD. Sub-line-item-grain BILLED revenue in USD (order_amount_converted). Answers: what did we invoice, and when? Group by invoice_date. Use grouping_key to filter to real orders ('order_reference') vs. labor charges ('labor_category'), proration slices ('period_start_date'), or bulk fees ('type').",
+  assertions: {
+    uniqueKey: ["orb_region", "invoice_line_item_id", "grouping_value"],
+    nonNull: ["orb_region", "grouping_key", "grouping_value", "invoice_date", "order_amount_converted"],
+    rowConditions: [
+      "orb_region IN ('US','AU')",
+      "currency IN ('USD','AUD')"
+    ]
+  }
+}
+
+SELECT
+  o.orb_region,
+  o.invoice_date,
+  o.invoice_number,
+  o.invoice_id,
+  o.invoice_line_item_id,
+  o.grouping_key,
+  o.grouping_value,
+  o.currency,
+
+  o.customer_id,
+  c.customer_name,
+  c.external_customer_id,
+  pl.plan_name,
+  pr.price_name,
+  pr.fixed_price_quantity,
+  pr.price_type,
+  it.item_name,
+
+  o.order_quantity,
+  o.order_amount,             -- native currency, for regional slices only
+  o.order_amount_converted    -- USD — THE dashboard number
+
+FROM ${ref("_orb_orders_billed")} AS o
+LEFT JOIN ${ref("_orb_dim_customers")} AS c
+  ON  c.orb_region  = o.orb_region AND c.customer_id = o.customer_id
+LEFT JOIN ${ref("_orb_dim_plans")} AS pl
+  ON  pl.orb_region = o.orb_region AND pl.plan_id    = o.plan_id
+LEFT JOIN ${ref("_orb_dim_prices")} AS pr
+  ON  pr.orb_region = o.orb_region AND pr.price_id   = o.price_id
+LEFT JOIN ${ref("_orb_dim_items")} AS it
+  ON  it.orb_region = o.orb_region AND it.item_id    = o.item_id

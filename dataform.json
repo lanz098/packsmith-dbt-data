@@ -1,0 +1,11 @@
+{
+  "defaultSchema": "dataform",
+  "assertionSchema": "dataform_assertions",
+  "warehouse": "bigquery",
+  "defaultDatabase": "acme_fulfillment",
+  "defaultLocation": "US",
+  "vars": {
+    "pgConnection": "acme_fulfillment.us.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+  }
+}
+    

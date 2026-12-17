@@ -1,0 +1,34 @@
+config {
+    type: "table",
+    schema: "reports",
+    tags: ["fulfillments","active"]
+
+}
+
+select f.*,
+  dfd.distance_in_meters,
+  pd.pack_duration_in_seconds,
+  slic.quantity
+FROM
+  ${ref("_detailed_fulfillments")} f
+LEFT JOIN
+  ${ref("_detailed_fulfillments_distances")} dfd
+ON
+  f.fulfillment_id = dfd.fulfillment_id
+LEFT JOIN
+  ${ref("_fulfillment_events")} fe
+ON
+  f.fulfillment_id = fe.fulfillment_id
+LEFT JOIN
+  ${ref("posthog_pack_durations")} pd
+ON
+  pd.job_id = f.job_id
+LEFT JOIN
+  ${ref("_shipment_line_item_count")} slic
+ON
+  slic.shipment_id = f.shipment_id
+-- Fulfillment reporting only: drop merchants on the SaaS business model.
+WHERE NOT EXISTS (
+  SELECT 1 FROM ${ref("_saas_merchants")} sm
+  WHERE sm.merchant_name = f.merchant
+)

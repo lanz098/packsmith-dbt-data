@@ -1,0 +1,46 @@
+models:
+  - name: int_inventory_events_validated
+    description: >
+      All inventory_modified events with data quality findings attached in
+      dq_flags. One row per source event — this model adds flags, it does
+      not filter or reshape.
+
+      Rows are flagged, never dropped. A flagged event is still the
+      application's stated inventory level at that moment, so removing it would make
+      downstream inventory levels less accurate, not more. Filtering decisions belong
+      in the marts.
+
+      CHAIN_BREAK is the one to watch: it means quantity_before did not match
+      the previous event's quantity_after for that key, so something changed
+      stock outside the event ledger — a migration, an admin fix, or a bulk
+      correction. Expect a low steady rate. A sudden increase means something
+      changed in the application.
+    columns:
+      - name: dq_flags
+        description: >
+          Array of data quality findings, empty when the row is clean.
+          NEGATIVE_QUANTITY — quantity_after is below zero. Can be legitimate.
+          CHAIN_BREAK — quantity_before did not match the previous
+          quantity_after for this key, indicating a write that bypassed
+          the ledger.
+      - name: sequence_id
+        description: Global event order. Sole basis for ordering events on a key.
+      - name: event_id
+        description: Unique identifier of the source event.
+      - name: site_version
+        description: >
+          Per-site sequence number. Gaps indicate events missing from the
+          pipeline and are checked separately in int_inventory_event_gaps,
+          which runs over the unfiltered event stream.
+      - name: qty_before
+        description: >
+          Quantity immediately before this event, as recorded by the
+          application. Used only for the chain check, never to derive an inventory level.
+      - name: qty_after
+        description: >
+          Quantity immediately after this event. This is the authoritative
+          value that downstream inventory levels are built from.
+      - name: reason_code
+        description: Why the change occurred, e.g. 'shipping'.
+      - name: actor_type
+        description: What initiated the change, e.g. a workflow class name.

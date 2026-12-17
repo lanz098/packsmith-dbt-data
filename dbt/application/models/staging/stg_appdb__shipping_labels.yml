@@ -1,0 +1,77 @@
+version: 2
+
+models:
+  - name: stg_appdb__shipping_labels
+    description: >
+      Carrier shipping labels. One row per label, current state, lightly
+      renamed from the CDC replica.
+
+      A label belongs to a shipment via shipment_id, and the relationship is
+      strictly one-to-one in practice — every one of the 453k shipments has
+      exactly one label. entity_type is 'shipment' on all but a few hundred
+      rows where it is null, but those rows still carry a resolvable
+      shipment_id, so do not filter them out — join and let the join decide.
+
+      The label's price and surcharge columns are deliberately not carried
+      through. This lineage measures volume, and the source's money columns
+      are the carrier's price rather than anything a merchant was billed —
+      close enough to revenue to be mistaken for it, and useless for either
+      purpose here. Read the source table directly if you need them.
+
+      The Datastream metadata record, scan form, USPS zone and tracker ids
+      are not carried through either.
+    columns:
+      - name: shipping_label_id
+        description: Primary key. The grain of fct_shipping_label.
+        data_tests:
+          - not_null
+          - unique
+      - name: shipment_id
+        description: >
+          The shipment this label was bought for. Only meaningful where
+          entity_type is 'shipment'.
+      - name: entity_type
+        description: >
+          What shipment_id points at. 'shipment' on every populated row; null
+          on a small number of rows, which carry no usable shipment reference.
+      - name: carrier_cost
+        description: >
+          What the carrier charged for this label, in the market's currency,
+          including the fuel, security and handling surcharges. Converted from
+          the cents the source stores.
+
+          Cost to us, not what the merchant was billed — merchant charges come
+          from Orb. Pairing the two is what gives margin.
+
+          Read from total_price rather than price: price was abandoned during
+          2026 and is null on almost everything since, while total_price is
+          populated throughout.
+      - name: organization_id
+        description: >
+          The merchant on the label. Note that reporting attributes volume by
+          the organization on the fulfillment, not this one — see
+          fct_shipping_label.
+      - name: chargeable_weight_grams
+        description: >
+          Weight in grams the carrier billed on, which is the greater of
+          physical and dimensional weight and includes packaging. This is the
+          weight the reporting weight buckets are built from.
+      - name: physical_weight
+        description: >
+          Scale weight as recorded by the app. Units are not confirmed and
+          the values run well below chargeable_weight_grams, so do not assume
+          grams or mix the two — prefer chargeable_weight_grams.
+      - name: dimensional_weight
+        description: >
+          Volumetric weight as recorded by the app. Same units caveat as
+          physical_weight.
+      - name: is_test
+        description: True for labels bought against a carrier test account.
+      - name: created_at
+        description: >
+          When the label was bought. Used as the fallback fulfillment
+          timestamp for shipments predating the SLA event log.
+        data_tests: [not_null]
+      - name: is_deleted
+        description: True when the label has been soft-deleted.
+        data_tests: [not_null]

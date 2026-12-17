@@ -1,0 +1,75 @@
+version: 2
+
+models:
+  - name: stg_appdb__fulfillments
+    description: >
+      Fulfillments — a customer order accepted for fulfillment. One row per
+      fulfillment, current state, lightly renamed from the CDC replica.
+
+      This is where reporting gets the merchant and the market: volume is
+      attributed to organization_id and market_id here, not to the
+      organization on the shipping label.
+
+      destination_country holds full country names, not ISO codes
+      ('United States', 'Australia'), matching the vocabulary of
+      stg_appdb__markets.market_name. Around 4k rows spell Australia in upper
+      case, so compare case-insensitively.
+
+      The Datastream metadata record, h3_index and the various alerting and
+      override flags are not carried through.
+    columns:
+      - name: fulfillment_id
+        description: Primary key.
+        data_tests:
+          - not_null
+          - unique
+      - name: organization_id
+        description: >
+          The merchant whose order this is. The attribution used by volume
+          reporting. Joins to dim_organization.organization_id.
+        data_tests:
+          # One known row has no merchant: e112bd15-b77b-45b6-9bf8-dddd18dd138c,
+          # created 2026-10-01 18:06 UTC with every column at its default and
+          # no jobs. It is in production Postgres too, where merchant_id is
+          # nullable, so it is an application defect rather than a replication
+          # one. Having no jobs, it never reaches a label, so nothing
+          # downstream sees it and fct_fulfillment's own not_null still errors.
+          #
+          # The threshold sits at that baseline so it warns instead of halting
+          # every fulfillment model, and a SECOND such row errors. Drop the
+          # config once the application team deletes the row.
+          - not_null:
+              config:
+                warn_if: ">0"
+                error_if: ">1"
+      - name: market_id
+        description: The market the order was fulfilled in. Joins to dim_market.market_id.
+      - name: order_name
+        description: >
+          The merchant-facing order name, for example '#1234'. Unique within
+          a merchant, not globally — count distinct on it alone overstates
+          nothing but groups orders from different merchants together.
+      - name: fulfillment_type
+        description: >
+          Raw order type — 'standard', 'bulk', 'wholesale', or null. The
+          source's empty string is normalised to null here, as the two mean
+          the same thing.
+
+          Shipped parcels fulfilled before February 2024 carry no type —
+          the source began setting the field then.
+          Reporting folds wholesale into bulk; see order_type on
+          fct_shipping_label.
+      - name: destination_country
+        description: >
+          Delivery country as a full name, not an ISO code. Case is
+          inconsistent — 'Australia' and 'AUSTRALIA' both appear.
+      - name: is_international
+        description: >
+          The application's own flag for a cross-border order. Note that
+          shipping_type on fct_shipping_label is derived from the shipping
+          method instead, and the two can disagree.
+      - name: requested_at
+        description: When the merchant submitted the order.
+      - name: is_deleted
+        description: True when the fulfillment has been soft-deleted.
+        data_tests: [not_null]

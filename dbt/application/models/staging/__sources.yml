@@ -1,0 +1,192 @@
+version: 2
+
+sources:
+  - name: appdb
+    database: "{{ env_var('DBT_APPDB_PROJECT', 'acme_fulfillment') }}"
+    schema: staging
+    description: Data from the Acme Fulfillment application database.
+    tables:
+      - name: public_organizations
+        description: CDC replica of the application organizations table.
+      - name: public_variants
+        description: CDC replica of the application variants table.
+      - name: public_events
+        description: CDC replica of the application events table.
+      - name: public_products
+        description: CDC replica of the application products table.
+      - name: public_markets
+        description: CDC replica of the application markets table.
+      - name: public_sites
+        description: CDC replica of the application sites table.
+      - name: public_fulfillments
+        description: >
+          CDC replica of the application fulfillments table. One row per
+          customer order accepted for fulfillment.
+      - name: public_fulfillment_jobs
+        description: >
+          CDC replica of the application fulfillment_jobs table. The unit of
+          warehouse work created from a fulfillment.
+      - name: public_fulfillment_sla_events
+        description: >
+          CDC replica of the application fulfillment_sla_events table. Event
+          log of the SLA milestones a fulfillment passes through.
+
+          Only ORDER_DELIVERED and ORDER_ENTERED_NETWORK have rows before
+          2026; ORDER_RECEIVED, ORDER_PROCESSED and LABEL_RECEIVED begin on
+          30 January 2026. Anything keyed off those three is blind to 2025.
+      - name: public_fulfillment_job_line_items
+        description: >
+          CDC replica of the application fulfillment_job_line_items table.
+          The variants and quantities a fulfillment job asks for, one row per
+          line item.
+      - name: public_shipments
+        description: >
+          CDC replica of the application shipments table. The physical parcel
+          created to satisfy a fulfillment job.
+      - name: public_shipment_line_items
+        description: >
+          CDC replica of the application shipment_line_items table. The
+          variants and quantities packed into a shipment.
+      - name: public_shipping_labels
+        description: >
+          CDC replica of the application shipping_labels table. The carrier
+          label bought for a shipment, and the carrier's price for it.
+      - name: public_shipping_methods
+        description: >
+          CDC replica of the application shipping_methods table. Around 40
+          rows; the carrier service a shipment was sent by.
+      - name: public_users
+        description: >
+          CDC replica of the application users table. Everyone who can sign
+          in: warehouse staff, brand users and service accounts. Carries
+          email, which is PII and is read only as a join key in intermediate
+          models.
+      - name: public_returns
+        description: >
+          CDC replica of the application returns table. One row per customer
+          return, current state.
+
+          Several columns are left off the CDC allowlist on purpose:
+          origin_address and email identify the customer, reason_message is
+          free text, supply_id is a generated alias of site_id, and
+          superseded_tracking_codes and tokens are an array and a search
+          vector.
+      - name: public_return_line_items
+        description: >
+          CDC replica of the application return_line_items table. One row per
+          returned unit; the application constrains quantity to 1.
+      - name: public_return_line_item_details
+        description: >
+          CDC replica of the application return_line_item_details table. The
+          grading of one return line item: its condition, its disposition and
+          who processed it. At most one row per line item.
+
+          condition_assessment (free-text grading notes), serial_number and
+          expected_serial_numbers are not on the CDC allowlist. The serial
+          verdict columns are.
+      - name: public_return_history
+        description: >
+          CDC replica of the application return_history table. A return's
+          activity timeline: its creation, status changes and gradings,
+          written asynchronously and partly backfilled. See
+          stg_appdb__return_history for what it misses.
+      - name: public_credit_transactions
+        description: >
+          CDC replica of the application credit_transactions table. The
+          credit ledger: one row per movement of an organization's credits,
+          append-only, ordered per organization by seq.
+
+          description (free text) is not on the CDC allowlist.
+      - name: public_credit_purchases
+        description: >
+          CDC replica of the application credit_purchases table. One row per
+          attempt by an organization to buy credits, from checkout to paid,
+          failed or expired.
+
+          provider_payment_id (the payment provider's own identifier) is not
+          on the CDC allowlist.
+      - name: public_user_events
+        description: >
+          CDC replica of the application user_events table. One row per user
+          action an app reported, such as a packer scanning a SKU,
+          append-only. Every column is on the CDC allowlist, including
+          payload, entity_id and entity_type, which the app writes as free
+          text.
+      - name: public_shipping_notices
+        description: >
+          CDC replica of the application shipping_notices table. One row per
+          inbound shipment a brand told the warehouse to expect (an ASN), with
+          the site it is going to and its status.
+      - name: public_shipping_notice_line_items
+        description: >
+          CDC replica of the application shipping_notice_line_items table. The
+          variants and quantities a shipping notice says are coming, one row
+          per variant.
+      - name: public_inventory_receipts
+        description: >
+          CDC replica of the application inventory_receipts table. One row per
+          delivery the warehouse counted in, written when the receipt is
+          submitted, with or without a shipping notice.
+
+          notes (free text) and tokens (a search vector) are not on the CDC
+          allowlist.
+      - name: public_receipt_line_items
+        description: >
+          CDC replica of the application receipt_line_items table. What a
+          receipt counted in: one row per variant, condition and location.
+
+  - name: posthog
+    database: acme_fulfillment
+    schema: posthog
+    description: Product analytics events, landed by PostHog's BigQuery batch export.
+    tables:
+      - name: events
+        description: >
+          PostHog's raw event export: append-only, one row per captured event
+          across every app, about 200 GB and growing. DAY-partitioned on
+          `timestamp` and not clustered, so a query that does not bound
+          `timestamp` with a constant reads the whole table. properties is a
+          JSON string.
+
+          distinct_id identifies the person. The DC app identifies staff by
+          email, so on its events distinct_id is the staff member's email:
+          PII, read only to resolve a user_id in intermediate models.
+
+  # Orb, the revenue platform. Two workspaces, landed by BigQuery Data Transfer
+  # Service. The workspace is NOT the market: AU brands were billed from orb_us
+  # until late February 2026 and from orb_au after, so orb_us holds AU history.
+  # Market comes from the customer, never the dataset — see
+  # int_orb_customer_market.
+  - name: orb_us
+    database: acme_fulfillment
+    schema: orb_us
+    description: Orb US instance.
+    tables:
+      - name: customer
+      - name: item
+        description: The charge catalogue — what a line item is charging for.
+      - name: invoice_line_item_billing
+        description: Billed revenue per invoice line item.
+      - name: invoice_metadata
+  # Written by the orb-invoice-sync Cloud Run job, not by the Orb sync. It
+  # holds the per-order breakdown the sync withholds past its group limit --
+  # see ingestion/orb-invoice-sync in this repo.
+  - name: orb_api
+    database: acme_fulfillment
+    schema: orb_api
+    description: Invoice line item groups fetched from the Orb API.
+    tables:
+      - name: invoice_line_item_groups
+        description: >
+          One row per group on an invoice line item. Covers whole invoices, so
+          it includes lines the sync breaks down correctly as well as the ones
+          it truncates.
+  - name: orb_au
+    database: acme_fulfillment
+    schema: orb_au
+    description: Orb AU instance.
+    tables:
+      - name: customer
+      - name: item
+      - name: invoice_line_item_billing
+      - name: invoice_metadata

@@ -1,0 +1,19 @@
+# Profile for the containerised production run.
+#
+# method: oauth means Application Default Credentials, which inside Cloud Run
+# resolve to the job's attached service account -- so no key is baked into the
+# image or passed in the environment.
+#
+# This lives in docker/ rather than the project root on purpose: dbt looks for
+# profiles.yml in the current directory, so a copy at the root would shadow a
+# developer's ~/.dbt/profiles.yml whenever they ran dbt from here.
+application:
+  target: prod
+  outputs:
+    prod:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('DBT_PROJECT', 'acme_fulfillment') }}"
+      schema: "{{ env_var('DBT_SCHEMA', 'dbt') }}"
+      location: "{{ env_var('DBT_LOCATION', 'US') }}"
+      threads: 8

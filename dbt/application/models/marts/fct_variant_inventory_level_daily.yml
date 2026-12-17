@@ -1,0 +1,86 @@
+version: 2
+
+models:
+  - name: fct_variant_inventory_level_daily
+    description: >
+      Daily closing stock on hand for product variants. One row per
+      (date_day, location_id, variant_id), covering every day from a
+      variant's first event onward — including days with no activity, which
+      carry forward the last quantity set.
+
+      The two physical states are columns, not rows: quantity_available and
+      quantity_unavailable. A key with no history in a state reads as 0 there
+      rather than being absent, so both columns are always populated and safe
+      to sum or subtract without a coalesce.
+
+      Use this for trends, stock over time, and point-in-time reporting.
+      For current stock use fct_variant_inventory_level_current; for full resolution
+      or an as-of-instant inventory level use int_inventory_level_history.
+
+      Closing inventory level only. Where several events hit the same variant,
+      location, and state on one day, intermediate values are not represented
+      here — only the quantities in force at end of day.
+
+      Day boundaries are UTC. Where a site operates in another time zone, its
+      local end of day will not align with date_day. Check before reconciling
+      against a site's own reports.
+
+      sku and organization_id are denormalised from dim_variant and reflect
+      current values, not the values in force on date_day. A renamed SKU
+      appears retroactively across all history. Join to dim_variant on
+      variant_id for any other variant attribute.
+
+      Collateral is excluded — see fct_collateral_inventory_level_daily. Because the
+      two are separate tables, quantities here are always variants and are
+      safe to sum without filtering.
+    columns:
+      - name: date_day
+        description: The date this quantity was in force at end of day, UTC.
+        data_tests: [not_null]
+      - name: location_id
+        description: >
+          The specific location holding the stock — a bin, shelf, or zone.
+          Not a warehouse; that is site_id. Locations never overlap, so
+          quantities are safe to sum across them.
+        data_tests: [not_null]
+      - name: site_id
+        description: The warehouse containing this location.
+        data_tests: [not_null]
+      - name: variant_id
+        description: The product variant. Joins to dim_variant.variant_id.
+        data_tests: [not_null]
+      - name: sku
+        description: >
+          Organization-facing stock keeping unit, denormalised from dim_variant.
+          Current value, not the value in force on date_day. Unique within a
+          organization, not globally — never join or group on sku alone. A null
+          would mean an inventory level referencing a variant missing from the
+          replica, which the not_null test guards against.
+        data_tests: [not_null]
+      - name: organization_id
+        description: >
+          Owning organization, denormalised from dim_variant. The primary tenant
+          boundary — most queries should filter on it.
+        data_tests: [not_null]
+      - name: quantity_available
+        description: >
+          Units on hand and sellable at the end of date_day. 0 when there is
+          no available stock, including when there never has been. Do not sum
+          across date_day — this is a level, not a flow. Summing a week of
+          rows gives a meaningless number.
+        data_tests: [not_null]
+      - name: quantity_unavailable
+        description: >
+          Units on hand but not sellable at the end of date_day — damaged,
+          being reworked, held for a cycle count. 0 when there is none,
+          including when there never has been. Add to quantity_available for
+          total physical stock, and do not sum across date_day.
+        data_tests: [not_null]
+      - name: inventory_level_set_at_utc
+        description: >
+          When this quantity was last changed. Often earlier than date_day,
+          since inventory levels persist until something changes them.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [date_day, location_id, variant_id]
